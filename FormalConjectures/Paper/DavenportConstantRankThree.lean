@@ -89,7 +89,110 @@ theorem davenport_constant_rank_three.variants.prime_power (p a b c : ℕ)
     (hp : p.Prime) (hab : a ≤ b) (hbc : b ≤ c) :
     davenportConstant (ZMod (p ^ a) × ZMod (p ^ b) × ZMod (p ^ c)) =
       p ^ a + p ^ b + p ^ c - 2 := by
-  sorry
+  classical
+  let : Fact p.Prime := ⟨hp⟩
+  let G := ZMod (p ^ a) × ZMod (p ^ b) × ZMod (p ^ c)
+  let R := AddMonoidAlgebra (ZMod p) G
+  let X : G → R := fun g => AddMonoidAlgebra.single g 1
+  let e : G := (1, 0, 0)
+  let f : G := (0, 1, 0)
+  let g : G := (0, 0, 1)
+  let D : G → R := fun x => 1 - X x
+  let P := fun s : List G => (s.map D).prod
+  have ha := pow_pos hp.pos a
+  have hb := ha.trans_le (Nat.pow_le_pow_right hp.pos hab)
+  have hc := hb.trans_le (Nat.pow_le_pow_right hp.pos hbc)
+  let : CharP R p := (CharP.charP_iff_prime_eq_zero hp).mpr (by
+    simp [R, AddMonoidAlgebra.natCast_def])
+  have nilpotent (x : G) (n : ℕ) (h : p ^ n • x = 0) : D x ^ p ^ n = 0 := by
+    unfold D X
+    rw [sub_pow_char_pow (p := p), one_pow, AddMonoidAlgebra.single_pow,
+      h, one_pow, ← AddMonoidAlgebra.one_def, sub_self]
+  have generate (x : G) : x.1.val • e + x.2.1.val • f + x.2.2.val • g = x := by
+    simp [G, e, f, g, nsmul_eq_mul]
+  have Xadd (u v : G) : X (u + v) = X u * X v := by
+    unfold X
+    rw [AddMonoidAlgebra.single_mul_single, one_mul]
+  -- An element fixed by the three generators is fixed by every translation.
+  have fixed (z : R) (x : G) (he : D e * z = 0) (hf : D f * z = 0)
+      (hg : D g * z = 0) : D x * z = 0 := by
+    have aux (y : G) (hy : D y * z = 0) (n : ℕ) : X (n • y) * z = z := by
+      have hy' : X y * z = z := by simpa [D, sub_mul, sub_eq_zero, eq_comm] using hy
+      induction n with
+      | zero => simp [X, ← AddMonoidAlgebra.one_def]
+      | succ n ih =>
+        rw [succ_nsmul, Xadd, mul_assoc, hy', ih]
+    have hx : X x = X (x.1.val • e) * (X (x.2.1.val • f) * X (x.2.2.val • g)) := by
+      rw [← Xadd, ← Xadd, ← add_assoc, generate x]
+    rw [show D x = 1 - X x from rfl, sub_mul, one_mul, hx, mul_assoc, mul_assoc,
+      aux g hg, aux f hf, aux e he, sub_self]
+  -- Each remaining factor uses up one unit of the total degree.
+  have vanish (s : List G) (i j k : ℕ) (h : p ^ a + p ^ b + p ^ c ≤
+      s.length + i + j + k + 2) : D e ^ i * D f ^ j * D g ^ k * P s = 0 := by
+    induction s generalizing i j k with
+    | nil =>
+      simp only [List.length_nil] at h
+      by_cases hi : p ^ a ≤ i
+      · rw [pow_eq_zero_of_le hi (nilpotent e a (by simp [G, e, nsmul_eq_mul, -Nat.cast_pow]))]
+        simp
+      by_cases hj : p ^ b ≤ j
+      · rw [pow_eq_zero_of_le hj (nilpotent f b (by simp [G, f, nsmul_eq_mul, -Nat.cast_pow]))]
+        simp
+      have hk : p ^ c ≤ k := by omega
+      rw [pow_eq_zero_of_le hk (nilpotent g c (by simp [G, g, nsmul_eq_mul, -Nat.cast_pow]))]
+      simp
+    | cons x s ih =>
+      simp only [List.length_cons] at h
+      rw [show P (x :: s) = D x * P s from rfl, mul_left_comm]
+      apply fixed
+      · rw [← ih (i + 1) j k (by omega), pow_succ]
+        ac_rfl
+      · rw [← ih i (j + 1) k (by omega), pow_succ]
+        ac_rfl
+      · rw [← ih i j (k + 1) (by omega), pow_succ]
+        ac_rfl
+  -- In the absence of a nonempty sublist summing to y, only the empty sublist contributes.
+  have coeff (s : List G) (y : G) (h : ∀ t : List G, t.Sublist s → t ≠ [] → t.sum ≠ y) :
+      (P s).coeff y = (1 : R).coeff y := by
+    induction s generalizing y with
+    | nil => rfl
+    | cons x s ih =>
+      have h' (t : List G) (ht : t.Sublist s) : t.sum ≠ -x + y := by
+        intro heq
+        apply h (x :: t) (ht.cons_cons x) (by simp)
+        simp [heq]
+      have hne : (0 : G) ≠ -x + y := h' [] (List.nil_sublist _)
+      rw [show P (x :: s) = (1 - X x) * P s from rfl, sub_mul, one_mul,
+        AddMonoidAlgebra.coeff_sub, Finsupp.sub_apply, ih y (fun t ht => h t (ht.cons x))]
+      unfold X
+      rw [AddMonoidAlgebra.coeff_single_mul_apply, ih _ (fun t ht _ => h' t ht),
+        one_mul, sub_eq_self]
+      exact Finsupp.single_eq_of_ne (b := (1 : ZMod p)) hne.symm
+  have upper (s : List G) (hs : p ^ a + p ^ b + p ^ c - 2 ≤ s.length) :
+      HasNonemptyZeroSumSublist s := by
+    by_contra h
+    have hz : P s = 0 := by simpa using vanish s 0 0 0 (by omega)
+    have heq := coeff s 0 (fun t ht hn he => h ⟨t, ht, hn, he⟩)
+    simp [hz] at heq
+  refine le_antisymm (Nat.sInf_le upper) (le_csInf ⟨_, upper⟩ fun d hd => ?_)
+  by_contra! h
+  let s := List.replicate (p ^ a - 1) e ++ List.replicate (p ^ b - 1) f ++
+    List.replicate (p ^ c - 1) g
+  obtain ⟨t, ht, hn, hz⟩ := hd s (by
+    simp only [s, List.length_append, List.length_replicate]
+    omega)
+  obtain ⟨u, v, rfl, hu, hv⟩ := List.sublist_append_iff.mp ht
+  obtain ⟨w, r, rfl, hw, hr⟩ := List.sublist_append_iff.mp hu
+  obtain ⟨i, hi, rfl⟩ := List.sublist_replicate_iff.mp hw
+  obtain ⟨j, hj, rfl⟩ := List.sublist_replicate_iff.mp hr
+  obtain ⟨k, hk, rfl⟩ := List.sublist_replicate_iff.mp hv
+  simp [e, f, g, List.sum_replicate, nsmul_eq_mul, Prod.mk_eq_zero,
+    ZMod.natCast_eq_zero_iff] at hz
+  have hzero (m n : ℕ) (hm : 0 < m) (h : n ≤ m - 1) (hd : m ∣ n) : n = 0 := by
+    by_contra! hn
+    have := Nat.le_of_dvd (by omega : 0 < n) hd
+    omega
+  simp [hzero _ _ ha hi hz.1, hzero _ _ hb hj hz.2.1, hzero _ _ hc hk hz.2.2] at hn
 
 /--
 **Olson's theorem for rank-two finite abelian groups** (Olson 1969).
