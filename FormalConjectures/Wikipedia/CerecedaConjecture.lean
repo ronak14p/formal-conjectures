@@ -80,7 +80,88 @@ theorem cereceda_conjecture.variants.connected :
     ∀ (d n : ℕ) (G : SimpleGraph (Fin n)), G.IsDegenerate d →
       ∀ α β : Fin n → Fin (d + 2), IsProper G α → IsProper G β →
         ∃ m, ReachableIn G α β m := by
-  sorry
+  classical
+  intro d n G hG α β hα hβ
+  by_cases he : α = β
+  · subst β
+    exact ⟨0, reachableIn_refl G α hα⟩
+  obtain ⟨j, _⟩ := Function.ne_iff.mp he
+  let Valid (s : Finset (Fin n)) (f : Fin n → Fin (d + 2)) :=
+    ∀ u ∈ s, ∀ v ∈ s, G.Adj u v → f u ≠ f v
+  -- Transfer any property preserved by a single recolouring on s.
+  have transfer (s : Finset (Fin n)) (P : (Fin n → Fin (d + 2)) → Prop)
+      (step : ∀ f g i, Valid s f → Valid s g → (∀ u ∈ s, u ≠ i → f u = g u) → P f → P g)
+      (start : P α) : P β := by
+    induction s using Finset.strongInductionOn generalizing P with
+    | _ s ih =>
+      by_cases hs : s.Nonempty
+      · obtain ⟨x, hx, hdeg⟩ := hG s hs
+        let Q (f : Fin n → Fin (d + 2)) :=
+          ∃ a, Valid s (Function.update f x a) ∧ P (Function.update f x a)
+        have init : Q α := by
+          refine ⟨α x, ?_⟩
+          rw [Function.update_eq_self]
+          exact ⟨fun u _ v _ ↦ hα u v, start⟩
+        suffices Q β by
+          obtain ⟨a, ha, hp⟩ := this
+          exact step _ _ x ha (fun u _ v _ ↦ hβ u v)
+            (fun u _ hu ↦ Function.update_of_ne hu _ _) hp
+        refine ih _ (Finset.erase_ssubset hx) Q ?_ init
+        rintro f g i hf hg hfg ⟨a, ha, hp⟩
+        -- Avoid the old neighbour colours and the one possible new colour.
+        have hcard : (insert (g i) ((G.neighborsWithin s x).image f)).card <
+            (Finset.univ : Finset (Fin (d + 2))).card := by
+          rw [Finset.card_univ, Fintype.card_fin]
+          exact (Finset.card_insert_le _ _).trans_lt
+            (Nat.lt_succ_of_le (Nat.succ_le_succ (Finset.card_image_le.trans hdeg)))
+        obtain ⟨b, -, hb⟩ := Finset.exists_mem_notMem_of_card_lt_card hcard
+        have free (v) (hv : v ∈ s) (hadj : G.Adj x v) : b ≠ f v ∧ b ≠ g v := by
+          have hbf : b ≠ f v := fun e ↦ hb (Finset.mem_insert_of_mem
+            (Finset.mem_image.mpr ⟨v, Finset.mem_filter.mpr ⟨hv, hadj⟩, e.symm⟩))
+          refine ⟨hbf, ?_⟩
+          by_cases hvi : v = i
+          · subst v
+            exact fun e ↦ hb (Finset.mem_insert.mpr (.inl e))
+          rw [← hfg v (Finset.mem_erase.mpr ⟨hadj.ne.symm, hv⟩) hvi]
+          exact hbf
+        have lift (k) (hk : Valid (s.erase x) k)
+            (h : ∀ v ∈ s, G.Adj x v → b ≠ k v) : Valid s (Function.update k x b) := by
+          intro u hu v hv huv
+          by_cases hux : u = x
+          · subst u
+            simpa [huv.ne.symm] using h v hv huv
+          by_cases hvx : v = x
+          · subst v
+            simpa [hux] using (h u hu huv.symm).symm
+          simpa [hux, hvx] using hk u (by simp [hux, hu]) v (by simp [hvx, hv]) huv
+        have hf' := lift f hf fun v hv h ↦ (free v hv h).1
+        have hg' := lift g hg fun v hv h ↦ (free v hv h).2
+        refine ⟨b, hg', step _ _ i hf' hg' ?_ (step _ _ x ha hf' ?_ hp)⟩
+        · intro u hu hui
+          by_cases hux : u = x
+          · simp [hux]
+          simpa [hux] using hfg u (Finset.mem_erase.mpr ⟨hux, hu⟩) hui
+        · intro u _ hux
+          simp [hux]
+      · exact step α β j (fun u _ v _ ↦ hα u v) (fun u _ v _ ↦ hβ u v)
+          (fun u hu ↦ (hs ⟨u, hu⟩).elim) start
+  refine transfer Finset.univ (fun f ↦ ∃ m, ReachableIn G α f m) ?_
+    ⟨0, reachableIn_refl G α hα⟩
+  rintro f g i _ hg hfg ⟨m, p, h₀, hm, hv, hs⟩
+  refine ⟨m + 1, Fin.snoc p g, ?_, Fin.snoc_last .., ?_, ?_⟩
+  · simpa using h₀
+  · intro k
+    cases k using Fin.lastCases with
+    | last => simpa using show IsProper G g from fun u v ↦ hg u (by simp) v (by simp)
+    | cast k => simpa using hv k
+  · intro k
+    cases k using Fin.lastCases with
+    | last =>
+      simp only [Fin.snoc_castSucc, hm, Fin.succ_last, Fin.snoc_last]
+      intro u v hu hv'
+      exact (by_contra fun h ↦ hu (hfg u (by simp) h) : u = i).trans
+        (by_contra fun h ↦ hv' (hfg v (by simp) h) : v = i).symm
+    | cast k => simpa only [Fin.succ_castSucc, Fin.snoc_castSucc] using hs k
 
 /--
 Bousquet and Heinrich [BH19] proved a polynomial bound: $O(n^{d+1})$ recolouring steps suffice.
