@@ -176,7 +176,82 @@ from Simpson's theorem [Si85] (see [BBMST24, Theorem 2.4]), as stated in [BBMST2
 @[category research solved, AMS 11]
 theorem erdos_1189.variants.simpson (M : Finset ℕ) (hM : IsIrreducibleCoveringSet M) :
     ∀ n ∈ M, n ≤ 2 ^ (M.card - 1) := by
-  sorry
+  intro n hn
+  obtain ⟨⟨hpos, a, ha⟩, hmin⟩ := hM
+  let S := M.erase n
+  have hmiss : ¬ ∀ z : ℤ, ∃ m ∈ S, z ≡ a m [ZMOD m] :=
+    fun h => hmin S (Finset.erase_ssubset hn)
+      ⟨fun m hm => hpos m (Finset.mem_of_mem_erase hm), a, h⟩
+  push Not at hmiss
+  obtain ⟨z, hz⟩ := hmiss
+  have hzn : z ≡ a n [ZMOD n] := by
+    obtain ⟨m, hm, h⟩ := ha z
+    by_cases e : m = n
+    · exact e ▸ h
+    exact (hz m (Finset.mem_erase.mpr ⟨e, hm⟩) h).elim
+  -- If a sum of d exponentials vanishes at 1,...,d, it vanishes at 0 as well.
+  have recurrence (b : Finset ℕ → ℂ) (hb : ∀ i, b i ≠ 0) (T : Finset (Finset ℕ))
+      (c : Finset ℕ → ℂ)
+      (h : ∀ k : ℕ, 0 < k → k ≤ T.card → ∑ i ∈ T, c i * b i ^ k = 0) :
+      ∑ i ∈ T, c i = 0 := by
+    induction T using Finset.induction_on generalizing c with
+    | empty => simp
+    | @insert j T hj ih =>
+      -- Subtracting b j times the sequence from its shift eliminates term j.
+      let d := fun i => c i * (b i - b j)
+      have step (k : ℕ) :
+          ∑ i ∈ T, d i * b i ^ k =
+            (∑ i ∈ insert j T, c i * b i ^ (k + 1)) -
+              (∑ i ∈ insert j T, c i * b i ^ k) * b j := by
+        rw [← Finset.sum_insert_of_eq_zero_if_notMem (a := j)
+          (f := fun i => d i * b i ^ k) (by simp [d]),
+          Finset.sum_mul, ← Finset.sum_sub_distrib]
+        apply Finset.sum_congr rfl
+        intro i _
+        dsimp [d]
+        ring
+      rw [Finset.card_insert_of_notMem hj] at h
+      have hd := ih d fun k hk hkt => by
+        rw [step, h (k + 1) (by omega) (by omega), h k hk (by omega), zero_mul, sub_zero]
+      have e := step 0
+      simp only [pow_zero, mul_one, hd, zero_add, h 1 (by omega) (by omega)] at e
+      exact (mul_eq_zero.mp (by linear_combination e :
+        (∑ i ∈ insert j T, c i) * b j = 0)).resolve_right (hb j)
+  -- The product detects whether the remaining congruences cover z - k.
+  let ζ := fun m : ℕ => Complex.exp (2 * Real.pi * Complex.I / m)
+  let u := fun m => -(ζ m ^ (a m - z))
+  let F := fun k : ℕ => ∏ m ∈ S, (1 + u m * ζ m ^ k)
+  have factor (m : ℕ) (hm : m ∈ S) (k : ℕ) :
+      1 + u m * ζ m ^ k = 0 ↔ z - k ≡ a m [ZMOD m] := by
+    have hroot := Complex.isPrimitiveRoot_exp m (by
+      have := hpos m (Finset.mem_of_mem_erase hm)
+      omega)
+    rw [Int.modEq_iff_dvd, show a m - (z - k) = a m - z + k by ring,
+      ← hroot.zpow_eq_one_iff_dvd, zpow_add₀ (Complex.exp_ne_zero _), zpow_natCast]
+    simp only [u, ζ, neg_mul, ← sub_eq_add_neg, sub_eq_zero]
+    exact eq_comm
+  have expand (k : ℕ) :
+      F k = ∑ t ∈ S.powerset, (∏ m ∈ t, u m) * (∏ m ∈ t, ζ m) ^ k := by
+    simp only [F, Finset.prod_one_add, Finset.prod_mul_distrib, Finset.prod_pow]
+  by_contra! hlt
+  have hzero : F 0 = 0 := by
+    rw [expand]
+    simp only [pow_zero, mul_one]
+    apply recurrence (fun t => ∏ m ∈ t, ζ m)
+      (fun t => Finset.prod_ne_zero_iff.mpr fun m _ => Complex.exp_ne_zero _)
+    intro k hk hkS
+    rw [← expand]
+    obtain ⟨m, hm, he⟩ := ha (z - k)
+    have hmn : m ≠ n := by
+      rintro rfl
+      have hd := Int.modEq_iff_dvd.mp (he.trans hzn.symm)
+      rw [sub_sub_cancel] at hd
+      rw [Finset.card_powerset, show S.card = M.card - 1 from Finset.card_erase_of_mem hn] at hkS
+      exact (Nat.not_dvd_of_pos_of_lt hk (by omega : k < m)) (by exact_mod_cast hd)
+    have hmS : m ∈ S := Finset.mem_erase.mpr ⟨hmn, hm⟩
+    exact Finset.prod_eq_zero hmS ((factor m hmS k).mpr he)
+  obtain ⟨m, hm, he⟩ := Finset.prod_eq_zero_iff.mp hzero
+  exact hz m hm (by simpa using (factor m hm 0).mp he)
 
 /-- The constant $\tau = \sum_{t \geq 1} \log^2\left(\frac{t+1}{t}\right)$ of [BBMST24]. -/
 noncomputable def bbmstTau : ℝ :=
