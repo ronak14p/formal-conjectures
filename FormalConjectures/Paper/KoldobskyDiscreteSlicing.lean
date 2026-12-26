@@ -135,7 +135,65 @@ theorem koldobsky_discrete_slicing_lower_bound :
           c * (n : ℝ) * (volume.real K) ^ ((1 : ℝ) / n) *
             ((K ∩ centralHyperplane y ∩ intLattice n).ncard : ℝ) ≤
             ((K ∩ intLattice n).ncard : ℝ) := by
-  sorry
+  refine ⟨(2 * Real.exp 1)⁻¹, by positivity, ?_⟩
+  intro n hn
+  have hn' : 0 < n := by omega
+  let : Nonempty (Fin n) := ⟨⟨0, hn'⟩⟩
+  let e := (PiLp.continuousLinearEquiv 2 ℝ (fun _ : Fin n => ℝ)).trans
+    (PiLp.continuousLinearEquiv 1 ℝ (fun _ : Fin n => ℝ)).symm
+  let K := e ⁻¹' Metric.closedBall 0 1
+  have hK : IsCompact K := e.toHomeomorph.isCompact_preimage.mpr (isCompact_closedBall _ _)
+  have mem (x : EuclideanSpace ℝ (Fin n)) : x ∈ K ↔ ∑ i, |x i| ≤ 1 := by
+    simp [K, Metric.mem_closedBall, PiLp.norm_eq_of_L1, e]
+  refine ⟨K, (convex_closedBall _ _).linear_preimage e.toLinearEquiv.toLinearMap, hK,
+    fun x hx => (mem _).mpr (by simpa using (mem x).mp hx), ?_, ?_⟩
+  · apply top_unique
+    rw [← (EuclideanSpace.basisFun (Fin n) ℝ).toBasis.span_eq]
+    apply Submodule.span_mono
+    rintro _ ⟨i, rfl⟩
+    change EuclideanSpace.basisFun (Fin n) ℝ i ∈ K ∩ intLattice n
+    rw [EuclideanSpace.basisFun_apply]
+    refine ⟨(mem _).mpr ?_, fun j => if j = i then 1 else 0, ?_⟩
+    · simp [PiLp.single_apply, apply_ite abs]
+    · ext j
+      simp [PiLp.single_apply]
+  intro y _
+  have hfin : (K ∩ intLattice n).Finite := by
+    apply ((Set.finite_Icc (fun _ : Fin n => (-1 : ℤ)) (fun _ => 1)).image
+      (fun z => WithLp.toLp 2 fun i => (z i : ℝ))).subset
+    rintro _ ⟨hx, z, rfl⟩
+    have hz (i : Fin n) : -1 ≤ z i ∧ z i ≤ 1 := by
+      have hi : |(z i : ℝ)| ≤ 1 :=
+        (Finset.single_le_sum (f := fun j => |(z j : ℝ)|)
+          (fun _ _ => abs_nonneg _) (Finset.mem_univ i)).trans ((mem _).mp hx)
+      exact_mod_cast abs_le.mp hi
+    exact ⟨z, ⟨fun i => (hz i).1, fun i => (hz i).2⟩, rfl⟩
+  have hvol : volume.real K = 2 ^ n / (n.factorial : ℝ) := by
+    rw [measureReal_def, ← (PiLp.volume_preserving_toLp (Fin n)).measure_preimage
+      hK.measurableSet.nullMeasurableSet]
+    have heq : WithLp.toLp 2 ⁻¹' K = {x : Fin n → ℝ | ∑ i, |x i| ≤ 1} := by
+      ext x
+      exact mem _
+    have hv := volume_sum_rpow_le (Fin n) (p := 1) le_rfl 1
+    norm_num [Real.Gamma_nat_eq_factorial, Real.Gamma_two] at hv
+    rw [heq, hv, ENNReal.toReal_ofReal (by positivity)]
+  have hbound : volume.real K ≤ (2 * Real.exp 1 / n) ^ n := by
+    rw [hvol, div_pow, mul_pow, div_le_div_iff₀ (by positivity) (by positivity), mul_assoc]
+    apply mul_le_mul_of_nonneg_left _ (by positivity)
+    have h := Real.pow_div_factorial_le_exp n (Nat.cast_nonneg n) n
+    rw [← Real.exp_nat_mul, mul_one]
+    exact (div_le_iff₀ (by positivity)).mp h
+  have hroot := Real.rpow_le_rpow measureReal_nonneg hbound (by positivity : 0 ≤ (1 : ℝ) / n)
+  rw [one_div, Real.pow_rpow_inv_natCast (by positivity) hn'.ne'] at hroot
+  have hc : (2 * Real.exp 1)⁻¹ * n * volume.real K ^ ((1 : ℝ) / n) ≤ 1 := by
+    rw [one_div]
+    calc
+      _ ≤ (2 * Real.exp 1)⁻¹ * n * (2 * Real.exp 1 / n) :=
+        mul_le_mul_of_nonneg_left hroot (by positivity)
+      _ = 1 := by field_simp
+  refine (mul_le_of_le_one_left (by positivity) hc).trans ?_
+  apply Nat.cast_le.mpr
+  exact Set.ncard_le_ncard (fun _ hx => ⟨hx.1.1, hx.2⟩) hfin
 
 /-- **Unconditional polynomial upper bound (Freyer–Henk, 2024).**
 There exists an absolute constant $C > 0$ such that for every dimension $n \ge 2$ and every
