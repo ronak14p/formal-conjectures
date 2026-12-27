@@ -87,7 +87,162 @@ Chebyshev nodes show that this is $<\frac2\pi\log n+O(1)$ [Er61c, p. 236].
 theorem erdos_1130.parts.i :
     ∃ C : ℝ, 0 < C ∧ ∀ (n : ℕ) (x : Fin n → ℝ), 2 ≤ n → IsNodeSet x →
       upsilon x ≤ C * Real.log n := by
-  sorry
+  exact open Finset Polynomial Lagrange in ⟨8, by norm_num, fun n x hn hx ↦ by
+    let w := nodalWeight univ x
+    let b i := C (if w i < 0 then -1 else 1) * Lagrange.basis univ x i
+    let g (s : Finset (Fin n)) := (∑ i ∈ s, b i) ^ 2
+    let L (s : Finset (Fin n)) (t : ℝ) := ∑ i ∈ s, |(b i).eval t|
+    have hi := hx.1.injective.injOn (s := (univ : Finset (Fin n)))
+    have gd s : (g s).natDegree ≤ 2 * (n - 1) := by
+      simp only [g, natDegree_pow]
+      exact Nat.mul_le_mul_left _ (natDegree_sum_le_of_forall_le _ _ fun i h ↦
+        (natDegree_C_mul_le ..).trans (by simp [natDegree_basis hi (mem_univ i)]))
+    have gv s j : (g s).eval (x j) = if j ∈ s then 1 else 0 := by
+      have h i : (b i).eval (x j) = if i = j then if w i < 0 then -1 else 1 else 0 := by
+        by_cases e : i = j
+        · simp [b, e, eval_basis_self hi (mem_univ j)]
+        simp [b, e, eval_basis_of_ne e (mem_univ j)]
+      simp only [g, eval_pow, eval_finsetSum, h, sum_ite_eq']
+      split_ifs
+      all_goals norm_num
+    have gs s t (ht : ∀ i, t ≠ x i) (hs : (∀ i ∈ s, x i ≤ t) ∨ ∀ i ∈ s, t ≤ x i) :
+        2 * L s t ≤ (g s).eval t + 1 := by
+      have e : |∑ i ∈ s, (b i).eval t| = L s t := by
+        have h i : (b i).eval t = (nodal univ x).eval t * |w i| * (t - x i)⁻¹ := by
+          unfold b
+          rw [eval_mul, eval_C, eval_basis_not_at_node (mem_univ i) (ht i)]
+          change _ * (_ * (w i * _)) = _
+          split
+          · rw [abs_of_neg (by assumption)]
+            ring
+          rw [abs_of_nonneg (le_of_not_gt (by assumption))]
+          ring
+        unfold L
+        simp_rw [h]
+        simp only [mul_assoc ((nodal univ x).eval t), ← mul_sum, abs_mul ((nodal univ x).eval t)]
+        congr 1
+        rcases hs with hs | hs
+        · have hp i (hi : i ∈ s) := mul_nonneg (abs_nonneg (w i))
+            (inv_nonneg.mpr (sub_nonneg.mpr (hs i hi)))
+          exact (abs_sum_of_nonneg hp).trans
+            (sum_congr rfl fun i hi ↦ (abs_of_nonneg (hp i hi)).symm)
+        have hp i (hi : i ∈ s) := mul_nonpos_of_nonneg_of_nonpos (abs_nonneg (w i))
+          (inv_nonpos.mpr (sub_nonpos.mpr (hs i hi)))
+        rw [abs_of_nonpos (sum_nonpos hp), ← sum_neg_distrib]
+        exact sum_congr rfl fun i hi ↦ (abs_of_nonpos (hp i hi)).symm
+      unfold g
+      rw [eval_pow, eval_finsetSum, ← e]
+      nlinarith [sq_nonneg (|∑ i ∈ s, (b i).eval t| - 1), sq_abs (∑ i ∈ s, (b i).eval t)]
+    have tree (m a : ℕ) (s : Finset (Fin n)) (hs : ∀ i ∈ s, a ≤ i.val ∧ i.val < a + 2 ^ m) :
+        ∃ q : Polynomial ℝ, q.natDegree ≤ 2 * (n - 1) ∧
+          (∀ j, q.eval (x j) = if j ∈ s then (m : ℝ) + 1 else 0) ∧
+          ∀ t, (∀ i, t ≠ x i) → (g s).eval t ≤ q.eval t ∧
+            2 * L s t ≤ q.eval t + m + 1 := by
+      induction m generalizing a s with
+      | zero =>
+        refine ⟨g s, gd s, by simpa using gv s, fun t ht ↦ ⟨le_rfl, ?_⟩⟩
+        simp only [Nat.cast_zero, add_zero]
+        apply gs s t ht
+        simp only [pow_zero] at hs
+        grind [Fin.ext]
+      | succ m ih =>
+        let p (i : Fin n) := i.val < a + 2 ^ m
+        have lt (i j : Fin n) (h : p i) (h' : ¬ p j) : x i < x j := hx.1 (by grind [Fin.lt_def])
+        simp only [pow_succ] at hs
+        obtain ⟨u, du, hu, eu⟩ := ih a (s.filter p) (by grind)
+        obtain ⟨v, dv, hv, ev⟩ := ih (a + 2 ^ m) (s.filter (¬ p ·)) (by grind)
+        refine ⟨g s + (u + v), natDegree_add_le_of_degree_le (gd s)
+          (natDegree_add_le_of_degree_le du dv), fun j ↦ ?_, fun t ht ↦ ?_⟩
+        · simp only [eval_add, gv, hu, hv, mem_filter, Nat.cast_succ]
+          split_ifs
+          all_goals grind
+        have gu := (eu t ht).1
+        have gv' := (ev t ht).1
+        have gn (z) : 0 ≤ (g z).eval t := by simp only [g, eval_pow, sq_nonneg]
+        have he : L (s.filter p) t + L (s.filter (¬ p ·)) t = L s t :=
+          sum_filter_add_sum_filter_not ..
+        simp only [eval_add, Nat.cast_succ, ← he]
+        constructor
+        · exact le_add_of_nonneg_right (add_nonneg ((gn _).trans gu) ((gn _).trans gv'))
+        by_cases h : ∀ i ∈ s.filter p, x i ≤ t
+        · linarith only [gs _ _ ht (Or.inl h), gu, (ev t ht).2, gn s]
+        have h' : ∀ i ∈ s.filter (¬ p ·), t ≤ x i := by grind
+        linarith only [gs _ _ ht (Or.inr h'), gv', (eu t ht).2, gn s]
+    let m := Nat.log 2 n + 1
+    obtain ⟨q, dq, hq, eq⟩ := tree m 0 univ fun i _ ↦
+      ⟨by omega, by simpa [m] using i.isLt.trans (Nat.lt_pow_succ_log_self (by decide : 1 < 2) n)⟩
+    have hlog := Real.log_le_log (by norm_num) (show (2 : ℝ) ≤ n by exact_mod_cast hn)
+    have hm : (m : ℝ) + 2 ≤ 8 * Real.log n := by
+      have d := Real.natLog_le_logb n 2
+      norm_num [Real.logb] at d
+      rw [le_div_iff₀ (by linarith [Real.log_two_gt_d9])] at d
+      simp only [m, Nat.cast_add, Nat.cast_one]
+      nlinarith [Real.log_two_gt_d9]
+    let r : Polynomial ℝ := q - C ((m : ℝ) + 2)
+    have rx i : r.eval (x i) < 0 := by simp [r, hq]
+    by_contra! h
+    have peak (i : Fin (n + 1)) :
+        ∃ t ∈ Set.Icc (extendedNodes x i) (extendedNodes x (i.val + 1)), 0 < r.eval t := by
+      by_contra! z
+      apply h.not_ge
+      refine ciInf_le_of_le (Set.finite_range _).bddBelow i (Real.sSup_le ?_ (by linarith))
+      rintro _ ⟨t, ht, rfl⟩
+      have e : lebesgueFunction x t = L univ t := by
+        unfold lebesgueFunction L
+        refine sum_congr rfl fun j _ ↦ ?_
+        simp only [b, eval_mul, eval_C]
+        split
+        all_goals simp
+      rw [e]
+      by_cases ht' : ∀ j, t ≠ x j
+      · have := z t ht
+        simp only [r, eval_sub, eval_C] at this
+        linarith [(eq t ht').2]
+      push Not at ht'
+      obtain ⟨j, rfl⟩ := ht'
+      rw [← e, lebesgueFunction, sum_eq_single j, eval_basis_self hi (mem_univ j), abs_one]
+      · linarith
+      · exact fun k hk hkj ↦ by simp [eval_basis_of_ne hkj (mem_univ j)]
+      simp
+    choose y hy py using peak
+    have roots (i : Fin n) :
+        ∃ a b, (y i.castSucc < a ∧ a < x i ∧ r.eval a = 0) ∧
+          (x i < b ∧ b < y i.succ ∧ r.eval b = 0) := by
+      have he : extendedNodes x (i.val + 1) = x i := by
+        simp [extendedNodes, show i.val + 1 ≤ n from i.isLt]
+      have hl := (hy i.castSucc).2
+      have hr := (hy i.succ).1
+      rw [Fin.val_castSucc, he] at hl
+      rw [Fin.val_succ, he] at hr
+      obtain ⟨a, ⟨ha, ha'⟩, ea⟩ :=
+        intermediate_value_Ioo' hl r.continuousOn ⟨rx i, py _⟩
+      obtain ⟨b, ⟨hb, hb'⟩, eb⟩ :=
+        intermediate_value_Ioo hr r.continuousOn ⟨rx i, py _⟩
+      exact ⟨a, b, ⟨ha, ha', ea⟩, hb, hb', eb⟩
+    choose a b hab using roots
+    have ys : StrictMono y :=
+      Fin.strictMono_iff_lt_succ.mpr fun i ↦ by grind
+    let f (p : Fin n × Bool) := if p.2 then b p.1 else a p.1
+    have hlt (i j : Fin n) (hij : i < j) : b i < a j :=
+      (hab i).2.2.1.trans_le (ys.monotone (show i.succ ≤ j.castSucc from hij)) |>.trans (hab j).1.1
+    have inj : Function.Injective f := by
+      rintro ⟨i, u⟩ ⟨j, v⟩
+      rcases lt_trichotomy i j with h' | h' | h'
+      all_goals simp [f]
+      all_goals grind
+    have nr : r ≠ 0 := fun h0 ↦ by simpa [h0] using py 0
+    have hc : (univ.image f).card ≤ r.natDegree := by
+      apply card_le_degree_of_subset_roots
+      intro t ht
+      obtain ⟨⟨i, u⟩, _, rfl⟩ := mem_image.mp (show t ∈ univ.image f from ht)
+      apply (mem_roots nr).mpr
+      simp [IsRoot, f]
+      grind
+    simp [card_image_of_injective _ inj] at hc
+    have dr := natDegree_sub_le q (C ((m : ℝ) + 2))
+    rw [natDegree_C, max_eq_left (Nat.zero_le _)] at dr
+    change r.natDegree ≤ q.natDegree at dr
+    omega⟩
 
 /-- The set of all node sets that maximise $\Upsilon$. The cited sources describe the maximisers
 only among canonical node sets, with $\Upsilon$ replaced (`erdos_1130.variants.canonical`), so it
