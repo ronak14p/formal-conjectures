@@ -78,7 +78,310 @@ Every finite simple graph satisfies $\Delta(G) \le \chi'(G) \le \Delta(G) + 1$.
 theorem overfull_conjecture.variants.vizing
     {V : Type} [Fintype V] [DecidableEq V] (G : SimpleGraph V) [DecidableRel G.Adj] :
     G.maxDegree ≤ G.chromaticIndex ∧ G.chromaticIndex ≤ G.maxDegree + 1 := by
-  sorry
+  classical
+  constructor
+  · obtain ⟨c, hc⟩ : G.EdgeColorable G.chromaticIndex :=
+      Nat.sInf_mem (show {n | G.EdgeColorable n}.Nonempty from
+        ⟨_, G.edgeColorable_card_edgeFinset⟩)
+    apply G.maxDegree_le_of_forall_degree_le
+    intro v
+    let f : G.neighborSet v → G.edgeSet := fun w => ⟨s(v, w.val), w.property⟩
+    have hinj : Function.Injective (fun w => c (f w)) := by
+      intro u w h
+      have he : f u = f w := by
+        by_contra hne
+        exact hc _ _ hne ⟨v, by simp [f], by simp [f]⟩ h
+      exact Subtype.ext (Sym2.congr_right.mp (congrArg Subtype.val he))
+    simpa only [card_neighborSet_eq_degree, Fintype.card_fin] using
+      Fintype.card_le_of_injective _ hinj
+  -- Maximize the set of edges carrying a color. Use none for uncolored pairs.
+  let K := Fin (G.maxDegree + 1)
+  let Good (c : V → V → Option K) :=
+    (∀ u v, c u v = c v u) ∧
+    (∀ u v i, c u v = some i → G.Adj u v) ∧
+    ∀ u v w i, c u v = some i → c u w = some i → v = w
+  let dom (c : V → V → Option K) (u v : V) := c u v ≠ none
+  obtain ⟨p, hp, hmax⟩ := Set.Finite.exists_maximalFor dom {c | Good c}
+    (Set.toFinite _) ⟨fun _ _ => none, by simp [Good]⟩
+  change Good p at hp
+  have full : ∀ u v, G.Adj u v → p u v ≠ none := by
+    by_contra! hole
+    obtain ⟨x, t, ht, hpt⟩ := hole
+    let Missing (c : V → V → Option K) (u : V) (i : K) := ∀ v, c u v ≠ some i
+    have spare (c : V → V → Option K) (hc : Good c) (u : V) :
+        ∃ i, Missing c u i := by
+      let f := fun v => (c u v).getD 0
+      have hcard : #((G.neighborFinset u).image f) < #(univ : Finset K) := by
+        simpa [K] using card_image_le.trans_lt (Nat.lt_succ_of_le (G.degree_le_maxDegree u))
+      obtain ⟨i, _, hi⟩ := exists_mem_notMem_of_card_lt_card hcard
+      refine ⟨i, fun v hv => hi (mem_image.mpr ⟨v, ?_, by simp [f, hv]⟩)⟩
+      exact (G.mem_neighborFinset _ _).mpr (hc.2.1 _ _ _ hv)
+    obtain ⟨a, ha⟩ := spare p hp x
+    -- Keep the edges of p together with xt, leaving a single gap xy.
+    let B (u v : V) := dom p u v ∨ s(u, v) = s(x, t)
+    let State (c : V → V → Option K) (y : V) :=
+      Good c ∧ G.Adj x y ∧ B x y ∧ Missing c x a ∧
+      ∀ u v, dom c u v ↔ B u v ∧ s(u, v) ≠ s(x, y)
+    have init : State p t := by
+      refine ⟨hp, ht, Or.inr rfl, ha, fun u v => ?_⟩
+      simp only [B, dom, Sym2.eq_iff]
+      have := hp.1 t x
+      grind
+    let H (c : V → V → Option K) (b : K) : SimpleGraph V :=
+      { Adj := fun u v => G.Adj u v ∧
+          (c u v = some a ∨ c u v = some b) ∧ (c v u = some a ∨ c v u = some b)
+        symm := ⟨fun _ _ h => ⟨h.1.symm, h.2.2, h.2.1⟩⟩
+        loopless := ⟨fun _ h => h.1.ne rfl⟩ }
+    -- Otherwise swapping a and b on the component of x frees b at both ends.
+    have link (c : V → V → Option K) (y : V) (sc : State c y) (b : K)
+        (hb : Missing c y b) : (H c b).Reachable x y := by
+      obtain ⟨⟨cs, cg, ci⟩, xy, bxy, ca, cd⟩ := sc
+      by_contra hn
+      let R := (H c b).Reachable x
+      let σ (u : V) := if R u then Equiv.swap (some a) (some b) else Equiv.refl (Option K)
+      have fix (u : V) (i : Option K) (ha : i ≠ some a) (hb : i ≠ some b) : σ u i = i := by
+        unfold σ
+        split
+        · exact Equiv.swap_apply_of_ne_of_ne ha hb
+        · rfl
+      have sym (u v : V) : σ u (c u v) = σ v (c v u) := by
+        rw [cs v u]
+        by_cases h : c u v = some a ∨ c u v = some b
+        · have e : (H c b).Adj u v := by
+            refine ⟨?_, h, by simpa only [cs v u] using h⟩
+            rcases h with h | h
+            · exact cg _ _ _ h
+            · exact cg _ _ _ h
+          have eq : R u ↔ R v :=
+            ⟨fun r => r.trans e.reachable, fun r => r.trans e.symm.reachable⟩
+          simp only [σ, eq]
+        push Not at h
+        rw [fix _ _ h.1 h.2, fix _ _ h.1 h.2]
+      have mx (v : V) : σ x (c x v) ≠ some b := by
+        have rx : R x := .rfl
+        rw [show σ x = Equiv.swap (some a) (some b) by simp [σ, rx]]
+        exact fun h => ca v ((Equiv.swap _ _).injective (h.trans (Equiv.swap_apply_left _ _).symm))
+      have my (v : V) : σ y (c y v) ≠ some b := by
+        have ry : ¬R y := hn
+        simpa [σ, ry] using hb v
+      let d (u v : V) := if s(u, v) = s(x, y) then some b else σ u (c u v)
+      have dn (u v : V) : σ u (c u v) = none ↔ c u v = none :=
+        (σ u).injective.eq_iff' (fix u none (by simp) (by simp))
+      have gd : Good d := by
+        refine ⟨fun u v => ?_, fun u v i hi => ?_, fun u v w i hv hw => ?_⟩
+        · unfold d
+          rw [Sym2.eq_swap (a := u) (b := v), sym u v]
+        · have yx := xy.symm
+          simp only [d, Sym2.eq_iff] at hi
+          have gn : c u v ≠ none → G.Adj u v := fun h => by
+            obtain ⟨j, hj⟩ := Option.ne_none_iff_exists'.mp h
+            exact cg _ _ _ hj
+          have := dn u v
+          grind
+        · have inj : σ u (c u v) = σ u (c u w) → σ u (c u v) = some i → v = w := by
+            intro he hi
+            have eq := (σ u).injective he
+            obtain ⟨j, hj⟩ := Option.ne_none_iff_exists'.mp
+              (show c u v ≠ none from fun h => by simpa [hi] using (dn u v).mpr h)
+            exact ci _ _ _ _ hj (eq.symm.trans hj)
+          simp only [d, Sym2.eq_iff] at hv hw
+          grind
+      have bd (u v : V) (h : B u v) : dom d u v := by
+        simp only [dom, d]
+        split
+        · simp
+        · exact mt (dn u v).mp ((cd u v).mpr ⟨h, by assumption⟩)
+      exact hmax gd (fun u v h => bd u v (.inl h)) x t (bd x t (.inr rfl)) hpt
+    -- A connected graph of maximum degree two has at most two degree-one vertices.
+    have uniqueEnd (c : V → V → Option K) (y : V) (sc : State c y) (b : K)
+        (hb : Missing c y b) (z : V) (hz : Missing c z b) (zx : z ≠ x)
+        (rz : (H c b).Reachable x z) : y = z := by
+      by_contra yz
+      let C := (H c b).connectedComponentMk x
+      let D := C.toSimpleGraph
+      let X : C := ⟨x, rfl⟩
+      let Y : C := ⟨y, ConnectedComponent.sound (link c y sc b hb).symm⟩
+      let Z : C := ⟨z, ConnectedComponent.sound rz.symm⟩
+      have xy : X ≠ Y := fun h => sc.2.1.ne (congrArg Subtype.val h)
+      have xz : X ≠ Z := fun h => zx (congrArg Subtype.val h.symm)
+      have yz' : Y ≠ Z := fun h => yz (congrArg Subtype.val h)
+      let S : Finset C := {X, Y, Z}
+      have hS : #S = 3 := by simp [S, xy, xz, yz']
+      have bound (u : C) : D.degree u + (if u ∈ S then 1 else 0) ≤ 2 := by
+        let f := fun v : C => c u.val v.val
+        let T := (D.neighborFinset u).image f
+        have col (v : C) (hv : v ∈ D.neighborFinset u) :
+            f v = some a ∨ f v = some b := by
+          have h : (H c b).Adj u.val v.val := (D.mem_neighborFinset u v).mp hv
+          exact h.2.1
+        have eq : #T = D.degree u := by
+          apply card_image_of_injOn
+          intro v hv w _ he
+          apply Subtype.ext
+          rcases col v hv with h | h
+          · exact sc.1.2.2 _ _ _ _ h (he.symm.trans h)
+          · exact sc.1.2.2 _ _ _ _ h (he.symm.trans h)
+        rw [← eq]
+        have sub : T ⊆ {some a, some b} := by
+          intro i hi
+          obtain ⟨v, hv, rfl⟩ := mem_image.mp hi
+          simpa using col v hv
+        split
+        next hu =>
+          have miss : Missing c u.val a ∨ Missing c u.val b := by
+            simp only [S, mem_insert, mem_singleton] at hu
+            rcases hu with rfl | rfl | rfl
+            · exact Or.inl sc.2.2.2.1
+            · exact Or.inr hb
+            · exact Or.inr hz
+          have small : #T ≤ 1 := by
+            apply card_le_one.mpr
+            intro i hi j hj
+            obtain ⟨v, hv, rfl⟩ := mem_image.mp hi
+            obtain ⟨w, hw, rfl⟩ := mem_image.mp hj
+            have h := col v hv
+            have h' := col w hw
+            unfold Missing at miss
+            unfold f at *
+            grind
+          omega
+        next => exact (Nat.add_zero _).le.trans ((card_le_card sub).trans card_le_two)
+      have hsum := Finset.sum_le_sum (s := univ) (fun u _ => bound u)
+      rw [Finset.sum_add_distrib, D.sum_degrees_eq_twice_card_edges] at hsum
+      simp only [sum_boole, filter_mem_eq_inter, univ_inter, hS, sum_const, card_univ,
+        smul_eq_mul] at hsum
+      have hconn : D.Connected := C.connected_toSimpleGraph
+      have hcard := hconn.card_vert_le_card_edgeSet_add_one
+      rw [Nat.card_eq_fintype_card, Nat.card_eq_fintype_card, ← edgeFinset_card] at hcard
+      omega
+    -- Record each moved color and certify that its former neighbor is still an endpoint.
+    let Fan (S : Set K) := ∃ c y, State c y ∧
+      (∀ z i, c x z = some i → i ∉ S → p x z = some i) ∧
+      ∀ i ∈ S, i ≠ a ∧ ∃ z, z ≠ x ∧ p x z = some i ∧ Missing c z i ∧
+        (H c i).Reachable x z
+    obtain ⟨S, ⟨c, y, sc, old, seen⟩, maximal⟩ := Set.Finite.exists_maximal
+      (Set.toFinite {S | Fan S}) ⟨∅, p, t, init, by simp⟩
+    have xy := sc.2.1
+    have cy : c x y = none := by
+      by_contra hn
+      exact ((sc.2.2.2.2 x y).mp hn).2 rfl
+    -- Exclude the original color of xy as well as all colors now used at y.
+    let f (v : V) := if v = x then (p x y).getD 0 else (c y v).getD 0
+    have hcard : #((G.neighborFinset y).image f) < #(univ : Finset K) := by
+      simpa [K] using card_image_le.trans_lt (Nat.lt_succ_of_le (G.degree_le_maxDegree y))
+    obtain ⟨b, _, hfree⟩ := exists_mem_notMem_of_card_lt_card hcard
+    have pb : p x y ≠ some b := fun h =>
+      hfree (mem_image.mpr ⟨x, (G.mem_neighborFinset _ _).mpr xy.symm, by simp [f, h]⟩)
+    have hb : Missing c y b := by
+      intro v hv
+      have ne : v ≠ x := by
+        rintro rfl
+        rw [sc.1.1, cy] at hv
+        contradiction
+      exact hfree (mem_image.mpr ⟨v, (G.mem_neighborFinset _ _).mpr
+        (sc.1.2.1 _ _ _ hv), by simp [f, ne, hv]⟩)
+    have fresh : b ∉ S := by
+      intro h
+      obtain ⟨_, z, zx, pz, hz, rz⟩ := seen b h
+      exact pb ((uniqueEnd c y sc b hb z hz zx rz).symm ▸ pz)
+    obtain ⟨z, cz⟩ : ∃ z, c x z = some b := by
+      obtain ⟨w⟩ := link c y sc b hb
+      cases w with
+      | nil => exact (xy.ne rfl).elim
+      | cons h _ => exact ⟨_, h.2.1.resolve_left (sc.2.2.2.1 _)⟩
+    have xz := sc.1.2.1 _ _ _ cz
+    have yz : y ≠ z := fun e => pb (e.symm ▸ old z b cz fresh)
+    have ba : b ≠ a := fun h => sc.2.2.2.1 z (h ▸ cz)
+    -- Move b from xz to xy. No previously recorded two-color graph changes.
+    let d (u v : V) := if s(u, v) = s(x, y) then some b
+      else if s(u, v) = s(x, z) then none else c u v
+    have fixed (u v : V) (i : K) (hi : i ≠ b) : d u v = some i ↔ c u v = some i := by
+      have cy' := sc.1.1 y x
+      have cz' := sc.1.1 z x
+      simp only [d, Sym2.eq_iff]
+      grind
+    have db (u v : V) : d u v = some b ↔
+        s(u, v) = s(x, y) ∨ (s(u, v) ≠ s(x, z) ∧ c u v = some b) := by
+      unfold d
+      grind
+    have sd : State d z := by
+      refine ⟨⟨?_, ?_, ?_⟩, xz, ((sc.2.2.2.2 x z).mp (by simp [dom, cz])).1, ?_, ?_⟩
+      · intro u v
+        unfold d
+        rw [Sym2.eq_swap (a := u) (b := v), sc.1.1 u v]
+      · intro u v i hi
+        by_cases ib : i = b
+        · subst i
+          rcases (db u v).mp hi with e | h
+          · rcases Sym2.eq_iff.mp e with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+            · exact xy
+            · exact xy.symm
+          exact sc.1.2.1 _ _ _ h.2
+        exact sc.1.2.1 _ _ _ ((fixed u v i ib).mp hi)
+      · intro u v w i hv hw
+        by_cases ib : i = b
+        · subst i
+          rw [db] at hv hw
+          simp only [Sym2.eq_iff] at hv hw
+          have hz : ∀ r, c x r = some b → r = z := fun r h => sc.1.2.2 _ _ _ _ h cz
+          have inj := sc.1.2.2 u v w b
+          unfold Missing at hb
+          grind
+        exact sc.1.2.2 _ _ _ _ ((fixed _ _ i ib).mp hv) ((fixed _ _ i ib).mp hw)
+      · exact fun v h => sc.2.2.2.1 v ((fixed _ _ _ ba.symm).mp h)
+      · intro u v
+        have bc := sc.2.2.2.2 u v
+        have byx : B y x := by
+          have := sc.2.2.1
+          unfold B dom at this ⊢
+          rw [hp.1 y x, Sym2.eq_swap (a := y) (b := x)]
+          exact this
+        have sep : s(x, y) ≠ s(x, z) := mt Sym2.congr_right.mp yz
+        unfold dom d
+        split
+        next h =>
+          have buv : B u v := by
+            rcases Sym2.eq_iff.mp h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+            · exact sc.2.2.1
+            · exact byx
+          simp [buv, h, sep]
+        next h =>
+          split
+          next e => simp [e]
+          next e => exact ⟨fun k => ⟨(bc.mp k).1, e⟩, fun k => bc.mpr ⟨k.1, h⟩⟩
+    have hz : Missing d z b := by
+      intro v hv
+      have h := (db z v).mp hv
+      have e := sc.1.1 z x
+      have inj := sc.1.2.2 z v x b
+      have ne := xz.ne
+      simp only [Sym2.eq_iff] at h
+      grind
+    apply fresh
+    refine maximal (y := insert b S) ?_ (Set.subset_insert _ _) (Set.mem_insert _ _)
+    refine ⟨d, z, sd, ?_, ?_⟩
+    · intro v i hi h
+      simp only [Set.mem_insert_iff, not_or] at h
+      exact old v i ((fixed _ _ _ h.1).mp hi) h.2
+    intro i hi
+    rcases Set.mem_insert_iff.mp hi with rfl | h
+    · exact ⟨ba, z, xz.ne.symm, old z _ cz fresh, hz, link d z sd _ hz⟩
+    obtain ⟨ia, w, wx, pw, mw, rw'⟩ := seen i h
+    have ib : i ≠ b := fun e => fresh (e ▸ h)
+    refine ⟨ia, w, wx, pw, fun v h => mw v ((fixed _ _ _ ib).mp h), rw'.mono ?_⟩
+    intro u v
+    simp only [H, fixed _ _ _ ba.symm, fixed _ _ _ ib, imp_self]
+  let f := Sym2.lift ⟨fun u v => (p u v).getD 0, fun u v => by simp only [hp.1 u v]⟩
+  refine Nat.sInf_le (show G.EdgeColorable (G.maxDegree + 1) from ⟨fun e => f e.val, ?_⟩)
+  rintro ⟨e, he⟩ ⟨d, hd⟩ hne ⟨u, hu, hu'⟩ h
+  obtain ⟨v, rfl⟩ := Sym2.mem_iff_exists.mp hu
+  obtain ⟨w, rfl⟩ := Sym2.mem_iff_exists.mp hu'
+  obtain ⟨i, hi⟩ := Option.ne_none_iff_exists'.mp (full u v he)
+  obtain ⟨j, hj⟩ := Option.ne_none_iff_exists'.mp (full u w hd)
+  change (p u v).getD 0 = (p u w).getD 0 at h
+  simp only [hi, hj, Option.getD_some] at h
+  subst j
+  exact hne (Subtype.ext (by simp [hp.2.2 _ _ _ _ hi hj]))
 
 /--
 **The 1-factorization conjecture (proved for large $n$ by Csaba, Kühn, Lo, Osthus and
