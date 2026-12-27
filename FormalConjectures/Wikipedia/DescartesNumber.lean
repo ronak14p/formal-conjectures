@@ -152,7 +152,130 @@ $m \cdot w \ne 198{,}585{,}576{,}189$ satisfies $m > 10^{12}$. -/
 theorem descartes_non_example_factor_gt_ten_pow_twelve (m w : ℕ)
     (hf : IsDescartesFactorization m w) (hne : m * w ≠ descartesExample) :
     10 ^ 12 < m := by
-  sorry
+  obtain ⟨⟨hw, hp⟩, ho, hc, H⟩ := hf
+  obtain ⟨hm, hw'⟩ := Nat.odd_mul.mp ho
+  -- Oddness of the divisor sum forces m to be a square.
+  obtain ⟨k, hk⟩ := hw'.add_one
+  have s := ho.of_dvd_nat (show σ 1 m ∣ m*w from ⟨k, by nlinarith⟩)
+  rw [ArithmeticFunction.sigma_one_apply, Finset.odd_sum_iff_odd_card_odd,
+    Finset.filter_true_of_mem (fun i h => hm.of_dvd_nat (Nat.dvd_of_mem_divisors h)),
+    Nat.card_divisors (by grind)] at s
+  obtain ⟨r, hr⟩ := (Nat.isSquare_iff_even_factorization (n := m)).mpr fun p _ => by
+    by_cases h : p ∈ m.primeFactors
+    · simpa [Nat.odd_add_one, ← Nat.not_even_iff_odd] using s.of_dvd_nat
+        (Finset.dvd_prod_of_mem (fun i => m.factorization i + 1) h)
+    · simp [← Nat.support_factorization, Finsupp.mem_support_iff] at h
+      simp [h]
+  by_contra! hl
+  have R : r ≤ 10^6 := by nlinarith only [hr,hl]
+  have D : (2*m-σ 1 m)*w = σ 1 m := by
+    rw [Nat.sub_mul, ← H, mul_add, mul_one, Nat.add_sub_cancel_left]
+  have L : σ 1 m < 2*m := by nlinarith only [H,hw,ArithmeticFunction.sigma_pos 1 m (by grind)]
+  -- For r = a*n with b = σ(a²), we have w ≥ 2*C a - 1. If n is prime,
+  -- σ(n²) = n² + n + 1 gives the second bound in M. Otherwise minFac n ≤ √n.
+  let C (a : ℕ) := if a%3 = 0 then 13 else 5
+  let M (a b : ℕ) := if (2*C a-1)*a^2 ≤ C a*b then 10^6/a else
+    min (10^6/a) (max (10^6/a).sqrt (2*C a*b/((2*C a-1)*a^2-C a*b)))
+  -- Test the forced quotient at each node, then extend by odd prime powers.
+  -- Running out of fuel returns false, so success certifies exhaustive coverage.
+  let F := Nat.rec (motive := fun _ => ℕ → ℕ → ℕ → Bool) (fun _ _ _ => false) fun _ f a b l =>
+    let d := 2*a^2-b
+    (b%d != 0 || b/d ≤ 1 || a^2*(b/d) == descartesExample) && (a*(2*l+1)>10^6 ||
+      (List.range' l (M a b/2+1-l)).all fun i =>
+        let p := 2*i+1
+        decide (p>7 ∧ (3 ∣ p ∨ 5 ∣ p ∨ 7 ∣ p)) || (List.range' 1 (Nat.log p (10^6/a))).all
+          fun e => f (a*p^e) (b*((p^(e*2+1)-1)/(p-1))) (i+1))
+  have aux : ∀ j a b l n, a*n = r → b*σ 1 (n^2) = σ 1 m →
+      2*l ≤ n.minFac ∨ n=1 → F j a b l → False := by
+    intro j
+    induction j with
+    | zero => simp [F]
+    | succ j ih =>
+      intro a b l n ha hb hl h
+      change (_ && _) = true at h
+      simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq, beq_iff_eq, bne_iff_ne] at h
+      by_cases h1 : n = 1
+      · have hd := Nat.sub_pos_of_lt L
+        simp [h1] at ha hb
+        subst a b
+        rw [sq, ← hr, Nat.mod_eq_zero_of_dvd (show 2*m-σ 1 m ∣ σ 1 m from ⟨w,D.symm⟩),
+          Nat.div_eq_of_eq_mul_right hd D.symm] at h
+        exact hne (h.1.resolve_left (not_or.mpr ⟨not_not.mpr rfl, not_le.mpr hw⟩))
+      let p := n.minFac
+      have P := Nat.minFac_prime h1
+      have hr0 : a*n ≠ 0 := by grind
+      have N := Nat.pos_of_ne_zero (right_ne_zero_of_mul hr0)
+      have A := Nat.pos_of_ne_zero (left_ne_zero_of_mul hr0)
+      have hd := Nat.minFac_dvd n
+      obtain ⟨i, hi⟩ := hm.of_dvd_nat ((hd.trans (ha ▸ dvd_mul_left n a)).trans
+        (hr ▸ dvd_mul_right r r))
+      have hn := (Nat.le_div_iff_mul_le A).mpr ((mul_comm ..).le.trans (ha.le.trans R))
+      have hm' : p ≤ M a b := by
+        have hd := (Nat.minFac_le N).trans hn
+        unfold M
+        split
+        · exact hd
+        refine le_min hd (le_max_iff.mpr (or_iff_not_imp_left.mpr fun u => ?_))
+        have Q : Nat.Prime n := Classical.byContradiction fun v => u
+          (Nat.le_sqrt'.mpr ((Nat.minFac_sq_le_self N v).trans hn))
+        have E : (2*C a-1)*m ≤ C a*σ 1 m := by
+          have W : 9 ≤ w ∧ (3 ∣ w ∨ 25 ≤ w) := by
+            by_cases h : w < 25
+            · exact (by decide +kernel : ∀ i < 25, 1 < i → i % 2 = 1 → ¬Nat.Prime i →
+                9 ≤ i ∧ (3 ∣ i ∨ 25 ≤ i)) w h hw (Nat.odd_iff.mp hw') hp
+            · omega
+          have h3 : a%3 = 0 → ¬3 ∣ w := fun ha3 hw3 => Nat.prime_three.not_dvd_one (by
+            rw [← hc.gcd_eq_one, hr, ← ha]
+            exact Nat.dvd_gcd (((Nat.dvd_of_mod_eq_zero ha3).mul_right _).mul_right _) hw3)
+          unfold C
+          split
+          · norm_num
+            nlinarith only [show 25 ≤ w by grind, L, H]
+          · norm_num
+            nlinarith only [W.1, L, H]
+        change n.minFac ≤ _
+        rw [Q.minFac_eq, Nat.le_div_iff_mul_le (by omega), mul_comm, Nat.sub_mul,
+          Nat.sub_le_iff_le_add]
+        rw [ArithmeticFunction.sigma_one_apply_prime_pow Q] at hb
+        simp [Finset.sum_range_succ] at hb
+        rw [← hb, hr, ← ha] at E
+        apply le_of_mul_le_mul_right _ N
+        nlinarith only [E, Nat.mul_le_mul_left (C a*b) N]
+      have G := List.all_eq_true.mp (h.2.resolve_left (by
+        exact not_lt.mpr ((Nat.mul_le_mul_left a (show 2*l+1 ≤ n.minFac by omega)).trans
+          ((Nat.mul_le_mul_left a (Nat.minFac_le N)).trans (ha.le.trans R))))) i (by
+            rw [List.mem_range'_1]
+            omega)
+      let e := n.factorization p
+      let t := n / p^e
+      have e1 := P.factorization_pos_of_dvd N.ne' hd
+      have eq : p^e*t = n := Nat.ordProj_mul_ordCompl_eq_self n p
+      have hq : p^e ≤ n := Nat.le_of_dvd N (Nat.ordProj_dvd n p)
+      rw [← hi, Bool.or_eq_true, decide_eq_true_eq] at G
+      have ns : ¬(p>7 ∧ (3 ∣ p ∨ 5 ∣ p ∨ 7 ∣ p)) := by
+        rintro ⟨h7, h|h|h⟩
+        all_goals have := P.eq_one_or_self_of_dvd _ h
+        all_goals omega
+      have OK := List.all_eq_true.mp (G.resolve_left ns) e
+        (List.mem_range'_1.mpr ⟨e1, by
+          have := Nat.le_log_of_pow_le P.one_lt (hq.trans hn)
+          omega⟩)
+      refine ih (a*p^e) (b*((p^(e*2+1)-1)/(p-1))) (i+1) t (by rw [mul_assoc,eq,ha]) ?_ ?_ OK
+      · rw [← hb, ← eq, mul_pow, ← pow_mul,
+          ArithmeticFunction.isMultiplicative_sigma.map_mul_of_coprime
+          (((Nat.coprime_ordCompl P N.ne').pow_left _).pow_right _),
+          ArithmeticFunction.sigma_one_apply_prime_pow P, mul_assoc,
+          ← geom_sum_mul_of_one_le P.one_le,
+          Nat.mul_div_cancel _ (Nat.sub_pos_of_lt P.one_lt)]
+      · exact or_iff_not_imp_right.mpr fun ht => by
+          have := Nat.minFac_le_of_dvd (Nat.minFac_prime ht).two_le
+            ((Nat.minFac_dvd t).trans (Nat.ordCompl_dvd n p))
+          have : t.minFac ≠ p := fun h => Nat.not_dvd_ordCompl P N.ne' (show p ∣ t by
+            rw [← h]
+            exact Nat.minFac_dvd t)
+          omega
+  exact aux 14 1 1 1 r (by simp) (by simp [hr,sq]) (or_iff_not_imp_right.mpr fun h =>
+    (Nat.minFac_prime h).two_le) (by decide +kernel)
 
 /-- **Banks–Güloğlu–Nevans–Saidak Uniqueness Theorem** [BGNS08] (see also [To21, §1]):
 $198{,}585{,}576{,}189$ is the unique cube-free Descartes integer with fewer than seven distinct
